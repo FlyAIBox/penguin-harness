@@ -1,6 +1,6 @@
 ---
 title: OmniMessage 协议
-description: 一个信封、三类消息、六值 stop_reason——贯穿 SDK、Trace 与 SSE 的统一消息协议，逐字段定义。
+description: 一个信封、三类消息、四值 stop_reason——贯穿 SDK、Trace 与 SSE 的统一消息协议，逐字段定义。
 ---
 
 OmniMessage 是 PenguinHarness 的统一消息协议：SDK 对外产出它，Trace 逐行存储它，Server 经 SSE 原样推送它。「流出去的」「存下来的」「模型看到的」是同一种结构，前后端与存储之间不存在第二套格式。
@@ -287,22 +287,20 @@ interface SubagentPayload {
 
 ## stop_reason
 
-六值枚举，贯穿消息与接口返回(`LLMOutcome.status` 使用同一集合，见[接口契约](/interfaces)):
+四值枚举，贯穿消息与接口返回(`LLMOutcome.status` 使用同一集合，见[接口契约](/interfaces)):
 
 ```ts
-type StopReason = "completed" | "failed" | "aborted" | "timeout" | "malformed" | "auth";
+type StopReason = "completed" | "aborted" | "retryable" | "fatal";
 ```
 
 | 值 | 语义 | 引擎的反应 |
 | --- | --- | --- |
 | `completed` | 正常完成 | 继续 |
 | `aborted` | 用户中断 | 停止并交还用户 |
-| `timeout` | LLM 超时/传输层断连 | 仅 LLM 侧：同一 run 内自动重连 |
-| `malformed` | 响应解析失败/流截断 | 仅 LLM 侧：同一 run 内自动重连 |
-| `failed` | 分类器未判定为瞬时的错误（LLM 侧）；工具执行出错（Environment 侧） | LLM 侧：同样在同一 run 内自动重连——该状态本身仍如实上报为 `failed`。Environment 侧：错误回灌给模型，从不重试 |
-| `auth` | 供应商拒绝了凭据 | 停止并交还用户——唯一从不重试的 LLM 终态；宿主据此禁用输入，直到该模型的 API key 被更新（凭据取自当前 Project 配置） |
+| `retryable` | 传输断连、超时、408/429/5xx、响应畸形/截断，或无法进一步分类的 LLM 失败 | LLM 侧：次数未耗尽时在同一 run 内自动重连；压缩耗尽后留待下次触发补做 |
+| `fatal` | 无效请求、配额或凭据失败、其他确定性拒绝，或 Environment/工具的确定性结果 | LLM 侧：不重试并停止；Environment 侧：把结果回灌给模型，Harness 不自行重试 |
 
-错误从不以异常形式穿过接口边界——它们就是消息，见 [Agent 运行循环](/agent-loop)。
+具体原因保存在 `error_code` 与 `error_message` 中；消费方不应再从 reason 值反推出旧的 `auth`、`timeout` 等分类。错误从不以异常形式穿过接口边界——它们就是消息，见 [Agent 运行循环](/agent-loop)。
 
 ## origin：子 Session 链
 

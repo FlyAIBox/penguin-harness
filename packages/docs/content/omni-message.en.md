@@ -1,6 +1,6 @@
 ---
 title: The OmniMessage Protocol
-description: One envelope, three message types, a six-value stop_reason — the unified protocol behind the SDK, the Trace and SSE, field by field.
+description: One envelope, three message types, and a four-value stop_reason — the unified protocol behind the SDK, the Trace and SSE, field by field.
 ---
 
 OmniMessage is PenguinHarness's unified message protocol: the SDK yields it, the Trace stores it line by line, and the Server pushes it verbatim over SSE. What streams, what is stored and what the model sees are one structure — there is no second format between front end, back end and storage.
@@ -297,22 +297,20 @@ interface SubagentPayload {
 
 ## stop_reason
 
-A six-value enum used across messages and interface results (`LLMOutcome.status` uses the same set — see [Core Interfaces](/interfaces)):
+A four-value enum used across messages and interface results (`LLMOutcome.status` uses the same set — see [Core Interfaces](/interfaces)):
 
 ```ts
-type StopReason = "completed" | "failed" | "aborted" | "timeout" | "malformed" | "auth";
+type StopReason = "completed" | "aborted" | "retryable" | "fatal";
 ```
 
 | Value | Meaning | Engine reaction |
 | --- | --- | --- |
 | `completed` | finished normally | continue |
 | `aborted` | user interrupt | stop, hand back to the user |
-| `timeout` | LLM timeout / transport disconnect | LLM side only: auto-reconnect within the run |
-| `malformed` | parse failure / truncated stream | LLM side only: auto-reconnect within the run |
-| `failed` | an error the classifier did not judge transient (LLM); a tool error (Environment) | LLM side: auto-reconnect within the run as well — the status is still reported as `failed`. Environment side: the error is fed back to the model, never retried |
-| `auth` | the provider rejected the credentials | stop, hand back to the user — the one LLM status that never retries; hosts gate input until the model's API key is updated (credentials come from the current Project config) |
+| `retryable` | transport drop, timeout, 408/429/5xx, malformed/truncated response, or an unclassified LLM failure | LLM side: auto-reconnect within the run while attempts remain; an exhausted compaction is left for the next trigger |
+| `fatal` | invalid request, quota or credential failure, another deterministic rejection, or a definitive Environment/tool result | LLM side: stop without retrying; Environment side: feed the result back to the model, never retry it in the harness |
 
-Errors never cross an interface boundary as exceptions — they *are* messages. See [The Agent Loop](/agent-loop).
+`error_code` and `error_message` preserve the specific cause; consumers must not recover old categories such as `auth` or `timeout` from the reason value. Errors never cross an interface boundary as exceptions — they *are* messages. See [The Agent Loop](/agent-loop).
 
 ## origin: the Subagent chain
 

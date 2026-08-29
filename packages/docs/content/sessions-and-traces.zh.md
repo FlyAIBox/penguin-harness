@@ -3,7 +3,7 @@ title: Session 与 Trace
 description: 运行模型的六层结构、本地数据目录布局、Trace 文件设计与 Session 恢复机制。
 ---
 
-PenguinHarness 的全部运行数据都落在本地文件系统：配置是可编辑文件，历史是 append-only 的 Trace。本页定义运行模型的各层概念，并说明 Trace 如何同时充当历史记录、恢复依据与统计来源。
+PenguinHarness 把可编辑的 Agent/Project 配置与可回放历史放在本地文件系统；Web 部署还会在 `web.db` 中保存常驻控制态、索引与聚合。本页定义运行模型的各层概念，并说明 Trace 如何充当历史记录与 Session 恢复来源。
 
 ## 运行模型
 
@@ -76,7 +76,7 @@ Trace 是 append-only 的 JSON Lines 文件，每行一个 OmniMessage 信封（
 
 ## Session 恢复
 
-Trace 是恢复的唯一事实来源，没有独立的会话数据库需要与之对齐。`resumeSession` 的流程：
+Trace 是重建可执行模型上下文的事实来源。Server 另有 `sessions` 行承担授权、列表和产品控制态，但其中没有可回放的对话历史；`resumeSession` 读取 Trace。流程如下：
 
 1. 定位该 Session 索引最大的 Trace 文件；
 2. 从文件内的 `session_meta` 读取运行配置——模型、系统提示词、Workspace，三者在 Session 生命周期内不可变；
@@ -98,4 +98,4 @@ Web 的 `/model` 命令按 `/agent` 交接的方式换模型：选中模型只�
 
 ## 可观测性
 
-每一次审批决策（`approval_decision`）、中断（`abort`）、压缩（`compaction_begin` / `compaction_end`）与 `token_usage` 都作为事件落入 Trace。Web 的 Trace 视图与用量、成本统计均由这同一份数据派生，不存在第二事实来源；见 [Web App 指南](/web-app)。审批机制本身见[工具与审批](/tools)。Trace 文件还可以在部署之间迁移：在对话的 Trace 面板中可将选中的文件导出（按原样下载为 JSONL），在系统设置的「常规」页可导入到某个 Agent 下——若该 Agent 已存在同名 Session 则导入被拒绝，因此导入文件总是成为一个新 Session 的 001 号文件。
+每一次审批决策（`approval_decision`）、中断（`abort`）、压缩（`compaction_begin` / `compaction_end`）与 `token_usage` 都作为事件落入 Trace。Web Trace 视图读取 Trace；Server 在 drive run 时还会把 Token 用量事件记录到 SQLite，用于无需重扫 JSONL 的用量/成本聚合。见 [Web App 指南](/web-app)。审批机制本身见[工具与审批](/tools)。Trace 文件还可以在部署之间迁移：在对话的 Trace 面板中可将选中的文件导出（按原样下载为 JSONL），在系统设置的「常规」页可导入到某个 Agent 下——若该 Agent 已存在同名 Session 则导入被拒绝，因此导入文件总是成为一个新 Session 的 001 号文件。

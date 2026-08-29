@@ -39,7 +39,7 @@ PenguinHarness 是一个 pnpm monorepo，核心是 `@prismshadow/penguin-core` �
 | --- | --- | --- |
 | SDK(`core`) | 协议与执行：让消息流动起来的一切 | 持久化用户态、多用户、任何渲染 |
 | Server | 常驻进程与多用户运行时 | 引擎逻辑(全部委托给 SDK) |
-| 文件层(`~/.penguin/data`) | 一切可编辑的定义与一切被记录的历史 | 任何计算 |
+| 文件层(`~/.penguin/data`) | 可编辑的 Agent/Project 定义与可回放运行历史 | 常驻协调与多用户控制态 |
 | CLI / Web | 渲染与交互 | 业务状态 |
 
 逐项对应(设计 → 归属 → 承载文件或模块):
@@ -67,7 +67,7 @@ PenguinHarness 是一个 pnpm monorepo，核心是 `@prismshadow/penguin-core` �
 | 快照 | 文件层 | `snapshots/v<version>.tar.gz`；导入导出服务在 Server |
 | 流式渲染、审批 UI、统计图表 | CLI / Web | `cli/src`、`web/src`(纯渲染，不含引擎逻辑) |
 
-一句话判定：**能编辑的与被记录的在文件层；让消息流动起来的在 SDK；需要常驻进程与多用户的在 Server；其余是渲染。**Server 的 SQLite 只存索引与聚合，从不与文件层争当事实来源。
+一句话判定：**可编辑的 Agent/Project 定义与可回放历史在文件层；让消息流动起来的在 SDK；常驻和多用户控制态在 Server；其余是渲染。**SQLite 对身份、授权与 Server 控制态是权威来源，同时保存可重建索引与聚合；模型上下文仍由 Trace 重建。
 
 ## 源码结构
 
@@ -124,12 +124,12 @@ context_engine 是整个系统的核心，它只做两件事：维护线性消�
 - **Project 配置**——`.project_config.toml`：模型表与凭据，模型身份恒为 `(provider, model_id)` 二元组。
 - **Trace**——`traces/` 目录：追加式 JSONL，恢复 Session 的唯一事实来源。
 
-Server 额外维护一个 SQLite 索引库(用户、授权、用量统计)，但从不复制文件层的事实——CLI、SDK 与 Web 共用同一份数据目录，可以混用。
+Server 还维护 `web.db`：它对用户、授权和 Server 控制态（包括 Session 产品索引）是权威来源，并保存用量/错误聚合与可重建 Trace 索引。它不取代 Trace 作为对话历史和 Session 恢复来源。CLI、SDK 与 Web 共享同一数据根；Server 会把文件态 Trace 对齐进自己的索引。
 
 ## 关键设计决策
 
 - **一个协议，三种职责**:OmniMessage 同时是 SDK 对外接口、Trace 落盘格式与引擎内部通货——「流出去的」「存下来的」「模型看到的」是同一种东西。
-- **错误收敛为消息**:LLM 与 Environment 从不向引擎抛异常；结果携带六值 `stop_reason`(`completed | failed | aborted | timeout | malformed | auth`)，除 `auth` 外的所有 LLM 侧状态都会触发引擎内重连（`failed / timeout / malformed`，至多 5 次、指数退避设上限）。`auth` 是唯一的终态类别：凭据被拒绝，重试不可能让它变对。重试 `failed` 是策略选择——该状态本身仍如实上报为 `failed`。
+- **错误收敛为消息**:LLM 与 Environment 从不向引擎抛异常；Outcome 使用四值 `stop_reason`（`completed | aborted | retryable | fatal`）。传输失败、超时、畸形响应和无法分类的失败收敛为 `retryable`，走有上限的指数重连梯；非法请求、额度或凭证失败及确定性的客户端拒绝收敛为 `fatal`，并终止本次 run。
 - **薄模型层**:core 只定义 `LLMInterface`,Provider 适配全部下沉到 AgentHub(`@prismshadow/agenthub`)，因此支持任意 OpenAI 兼容端点，见[模型与 Provider](/models)。
 
 源码入口：`packages/core/src/engine/context-engine.ts`、`packages/core/src/interfaces/`。

@@ -3,7 +3,7 @@ title: Sessions & Traces
 description: The six-level run model, local data directory layout, Trace file design, and Session recovery.
 ---
 
-All PenguinHarness runtime data lives on the local file system: configuration is editable files, history is append-only Traces. This page defines each level of the run model and explains how the Trace serves as history, recovery source, and statistics source at once.
+PenguinHarness keeps editable Agent/Project configuration and replayable history on the local file system; a Web deployment additionally keeps resident control state, indexes and aggregates in `web.db`. This page defines each level of the run model and explains how Trace serves as history and the Session-recovery source.
 
 ## Run model
 
@@ -78,7 +78,7 @@ When tool output exceeds `maxOutputLength`, Trace records the same bounded head,
 
 ## Session recovery
 
-The Trace is the single source of truth for recovery — there is no separate session database to keep in sync. `resumeSession` works as follows:
+The Trace is the source of truth for reconstructing the executable model context. The Server does keep a `sessions` row for authorization, listing and product control state, but it contains no replayable conversation history; `resumeSession` reads the Trace. It works as follows:
 
 1. Locate the highest-index Trace file of the Session;
 2. Read the runtime configuration from its `session_meta` — model, system prompt, Workspace — all immutable for the lifetime of the Session;
@@ -100,4 +100,4 @@ Each content message's opaque provider `fidelity` payload (thinking signatures, 
 
 ## Observability
 
-Every approval decision (`approval_decision`), abort (`abort`), compaction (`compaction_begin` / `compaction_end`), and `token_usage` lands in the Trace as an event. The Web Trace view and the usage/cost statistics are both derived from this same data — there is no second source of truth; see the [Web App Guide](/web-app). The approval mechanism itself is covered in [Tools & Approval](/tools). Trace files can also be moved across deployments: a conversation's Trace panel exports the selected file (downloaded verbatim as JSONL), and System settings → General imports one back under an Agent — an import whose session id already exists under that Agent is rejected, so an imported file always becomes index 001 of a new Session.
+Every approval decision (`approval_decision`), abort (`abort`), compaction (`compaction_begin` / `compaction_end`), and `token_usage` lands in the Trace as an event. The Web Trace view reads Trace; the Server also records token-usage events into SQLite while it drives a run, which powers usage/cost aggregation without rescanning JSONL. See the [Web App Guide](/web-app). The approval mechanism itself is covered in [Tools & Approval](/tools). Trace files can also be moved across deployments: a conversation's Trace panel exports the selected file (downloaded verbatim as JSONL), and System settings → General imports one back under an Agent — an import whose session id already exists under that Agent is rejected, so an imported file always becomes index 001 of a new Session.

@@ -39,7 +39,7 @@ To place a design in a layer, ask where its **source of truth** lives. The four 
 | --- | --- | --- |
 | SDK (`core`) | Protocol and execution — everything that makes messages flow | persisted user state, multi-user, any rendering |
 | Server | The resident process and the multi-user runtime | engine logic (fully delegated to the SDK) |
-| File layer (`~/.penguin/data`) | Everything editable and everything recorded | any computation |
+| File layer (`~/.penguin/data`) | Editable Agent/Project definitions and replayable run history | resident coordination and multi-user control state |
 | CLI / Web | Rendering and interaction | business state |
 
 Item by item (design → owner → carrying file or module):
@@ -67,7 +67,7 @@ Item by item (design → owner → carrying file or module):
 | Snapshots | File layer | `snapshots/v<version>.tar.gz`; the export/import service lives in the Server |
 | Streaming rendering, approval UI, charts | CLI / Web | `cli/src`, `web/src` (pure rendering, no engine logic) |
 
-The one-line rule: **what is editable or recorded lives in files; what makes messages flow lives in the SDK; what needs a resident process and multiple users lives in the Server; the rest is rendering.** The Server's SQLite stores only indexes and aggregates — it never competes with the file layer as a source of truth.
+The one-line rule: **editable Agent/Project definitions and replayable history live in files; what makes messages flow lives in the SDK; resident and multi-user control state lives in the Server; the rest is rendering.** SQLite is authoritative for identity, authorization and server-side control state, and also carries rebuildable indexes and aggregates. Trace remains the source used to reconstruct a model context.
 
 ## Source layout
 
@@ -124,12 +124,12 @@ Below the engine sits a purely file-based state layer rooted at `~/.penguin/data
 - **Project config** — `.project_config.toml`: the model table and credentials; model identity is always the `(provider, model_id)` pair.
 - **Trace** — the `traces/` directory: append-only JSONL, the single source of truth for Session recovery.
 
-The Server keeps an additional SQLite index (users, authorization, usage stats) but never duplicates the file layer's facts — the CLI, SDK and Web share one data directory and can be mixed freely.
+The Server also keeps `web.db`: it is authoritative for users, authorization and server-side control state, including the Session product index, and stores usage/error aggregates plus rebuildable Trace indexes. It does not replace Trace as conversation history or as the source used for Session recovery. The CLI, SDK and Web share one data root and can be mixed deliberately, with the Server reconciling file-backed Traces into its indexes.
 
 ## Key design decisions
 
 - **One protocol, three jobs**: OmniMessage is simultaneously the SDK's external interface, the Trace on-disk format and the engine's internal currency — what streams, what is stored and what the model sees are the same thing.
-- **Errors converge into messages**: the LLM and Environment never throw into the engine; results carry a six-value `stop_reason` (`completed | failed | aborted | timeout | malformed | auth`), and every LLM-side status except `auth` triggers an in-run reconnect (`failed / timeout / malformed`, up to 5 times with an exponential-with-ceiling backoff). `auth` is the one terminal class: a rejected credential cannot be retried into working. Retrying `failed` is a policy choice — the status itself is still reported as `failed`.
+- **Errors converge into messages**: the LLM and Environment never throw into the engine; outcomes use the four-value `stop_reason` (`completed | aborted | retryable | fatal`). Transport failures, timeouts, malformed responses and unclassified failures collapse to `retryable` and use the capped exponential reconnect ladder. Invalid requests, quota or credential failures, and deterministic client-side rejections collapse to `fatal` and stop the run.
 - **A thin model layer**: core defines only `LLMInterface`; provider adaptation lives entirely in AgentHub (`@prismshadow/agenthub`), which is what makes any OpenAI-compatible endpoint reachable. See [Models & Providers](/models).
 
 Source entry points: `packages/core/src/engine/context-engine.ts`, `packages/core/src/interfaces/`.
